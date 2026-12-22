@@ -6,9 +6,10 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me}
       MYSQL_DATABASE: GymManagementDB
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"  # this machine only
     volumes:
-      - ./sql/gym.sql:/docker-entrypoint-initdb.d/gym.sql
+      - ./sql/gym.sql:/docker-entrypoint-initdb.d/1-gym.sql
+      - ./sql/readonly_user.sql:/docker-entrypoint-initdb.d/2-readonly_user.sql
       - mysql_data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
@@ -24,10 +25,15 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-change-me}@mysql:3306/GymManagementDB
+      DATABASE_URL: mysql+pymysql://gym_reader:gym_reader@mysql:3306/GymManagementDB
+      # Only the benchmark uses this: it creates a second test database
+      EVAL_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-change-me}@mysql:3306/GymManagementDB
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
       REFERENCE_DATE: ${REFERENCE_DATE:-2024-05-15}
     volumes:
       - .:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # reach Ollama on the host from Linux too
     stdin_open: true
     tty: true
 
