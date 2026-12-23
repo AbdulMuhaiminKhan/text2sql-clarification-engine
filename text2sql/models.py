@@ -23,5 +23,9 @@ class Analysis(BaseModel):
         return self
 
 
+class CutoffQuestion(BaseModel):
+    clarifications: list[Clarification] = Field(min_length=1, max_length=2)
+
+
 class SQLFix(BaseModel):
     sql: str

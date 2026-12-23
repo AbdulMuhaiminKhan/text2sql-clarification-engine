@@ -46,19 +46,21 @@ def grade(dbs, q, sql) -> list:
 
 
 def ask(t: Text2SQL, q, use_engine: bool):
-    """Return (asked, sql, error) for one question."""
+    """Return (asked, sql, error, invented cutoffs) for one question."""
+    invented = []
     try:
         res = t.run(q["question"], clarify=use_engine)
+        invented = res.invented
         asked = res.status == "clarification_needed"
         if asked and not q["ambiguous"]:
-            return True, None, "asked on a clear question"
+            return True, None, "asked on a clear question", invented
         if asked:
             res = t.run(q["question"], [(c.question, q["answer"]) for c in res.clarifications])
             if res.status == "clarification_needed":
-                return True, None, "asked again after the answer"
-        return asked, res.sql, res.error
+                return True, None, "asked again after the answer", invented
+        return asked, res.sql, res.error, invented
     except Exception as e:  # noqa: BLE001
-        return False, None, f"{type(e).__name__}: {e}"
+        return False, None, f"{type(e).__name__}: {e}", invented
 
 
 def run_mode(dbs, questions, use_engine: bool):
@@ -67,9 +69,9 @@ def run_mode(dbs, questions, use_engine: bool):
         if i:
             time.sleep(DELAY)
         start = time.time()
-        asked, sql, error = ask(dbs[0], q, use_engine)
+        asked, sql, error, invented = ask(dbs[0], q, use_engine)
         row = {"id": q["id"], "split": q["split"], "ambiguous": q["ambiguous"], "asked": asked,
-               "sql": sql, "error": error, "seconds": round(time.time() - start, 1)}
+               "invented": invented, "sql": sql, "error": error, "seconds": round(time.time() - start, 1)}
         rows_out.append(set_grade(dbs, q, row))
         print(f"{q['id']} {'ok  ' if row['correct'] else 'MISS'} asked={asked} {row['seconds']}s", flush=True)
     return rows_out
@@ -105,12 +107,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--split", choices=["original", "dev", "test"])
     ap.add_argument("--setup", choices=["baseline", "engine"])
+    ap.add_argument("--no-cutoff-check", action="store_true", help="switch off the made-up cutoff check")
+    ap.add_argument("--ids", nargs="+", help="only these question ids")
     ap.add_argument("--rescore", type=Path, help="re-grade the SQL saved in this results file")
     ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results_latest.json"))
     args = ap.parse_args()
 
-    questions = [q for q in json.loads(QUESTIONS.read_text()) if args.split in (None, q["split"])]
-    dbs = [Text2SQL(EVAL_DATABASE_URL), Text2SQL(build(EVAL_DATABASE_URL))]
+    questions = [q for q in json.loads(QUESTIONS.read_text()) if args.split in (None, q["split"]) and (not args.ids or q["id"] in args.ids)]
+    dbs = [Text2SQL(EVAL_DATABASE_URL, check_cutoffs=not args.no_cutoff_check), Text2SQL(build(EVAL_DATABASE_URL))]
     if args.rescore:
         results = json.loads(args.rescore.read_text())
         by_id = {q["id"]: q for q in questions}

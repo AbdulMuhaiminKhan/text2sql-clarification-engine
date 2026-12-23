@@ -3,7 +3,7 @@ import pytest
 
 from text2sql import engine as engine_module
 from text2sql.engine import Text2SQL
-from text2sql.models import Analysis, SQLFix
+from text2sql.models import Analysis, CutoffQuestion, SQLFix
 
 
 @pytest.fixture
@@ -49,3 +49,14 @@ def test_unsafe_sql_is_rejected_without_repair(t, monkeypatch):
 
 def test_colons_and_percent_signs_are_not_placeholders(t):
     assert t.execute("SELECT 'at :time, 100%'")[1] == [["at :time, 100%"]]
+
+
+def test_a_made_up_cutoff_becomes_a_question(t, monkeypatch):
+    ask = CutoffQuestion(clarifications=[{"question": "What is new?", "options": ["This month", "This year"]}])
+    draft = Analysis(status="ready", sql="SELECT FirstName FROM Members ORDER BY MemberID DESC LIMIT 10")
+    fake_llm(monkeypatch, draft, ask, draft, draft)
+    res = t.run("Who are the new members?")
+    assert (res.status, res.invented) == ("clarification_needed", ["LIMIT 10"])
+    # Once the user has answered, or in the baseline, the draft runs as it is
+    assert t.run("Who are the new members?", [("What is new?", "The last ten")]).status == "ready"
+    assert t.run("Who are the new members?", clarify=False).status == "ready"

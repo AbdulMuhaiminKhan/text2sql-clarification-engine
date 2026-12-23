@@ -13,6 +13,13 @@ phrasings; a bare LLM tends to over-ask or under-ask. The prompt lists the real 
 this schema (revenue from `Payments` vs `Subscriptions`, what "active" means, what "best" means)
 and says relative dates are not ambiguous. Limit: 2 questions, 2-4 options each, so it stays quick.
 
+**Made-up cutoffs are caught in code.** Asked for "big payments", a small model wrote
+`Amount >= 1000` and did not mention it. Telling it in the prompt to list vague words first did not
+fix this reliably. The guess is visible in the SQL though, so `cutoffs.py` looks for limits, intervals and
+comparisons with a number the question never mentions, and turns them into a question. This works
+with any model. It cannot see a made-up *metric* ("busiest" by classes or by minutes), so
+that part still depends on the prompt.
+
 **Schema read live, with ENUM values.** Column values like `'No-Show'` and `'Credit Card'` are
 in the prompt, which avoids the most common wrong-filter errors. Audit table and view are hidden.
 
