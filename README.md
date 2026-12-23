@@ -7,6 +7,8 @@
 Ask questions about a gym database in plain English. When a question is ambiguous
 ("Who is our best member?"), the system **asks what you mean before writing SQL** instead of guessing.
 
+**[Try the live demo](https://abdulmuhaiminkhan.github.io/text2sql-clarification-engine/)**: the sample database, the recorded test queries and the read-only guard, all running in your browser.
+
 On the original 20-question benchmark, the clarification engine answered **90%** (9 of 10) of ambiguous
 questions correctly, compared with 20–50% for an LLM that always guesses, and it never asked a question when none was needed.
 
@@ -87,6 +89,8 @@ text2sql-clarification-engine/
 │   ├── smoke.py            # Quick end-to-end check with the real LLM
 │   ├── results.json        # Original 20 questions, Groq gpt-oss-120b (re-graded)
 │   └── results_local.json  # Dev and test questions, local qwen2.5-coder:7b
+├── docs/                   # Browser demo (GitHub Pages)
+├── scripts/build_site.py   # Rebuilds the demo's data from sql/ and eval/
 ├── sql/
 │   ├── gym.sql             # MySQL schema + sample data (10 tables, view, trigger)
 │   └── readonly_user.sql   # Database user the app connects as
