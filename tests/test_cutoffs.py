@@ -12,6 +12,10 @@ from text2sql.cutoffs import invented_cutoffs
     ("Payments over 1,000 euros", "... WHERE Amount > 1000", []),
     ("Members with more than one payment", "... HAVING COUNT(*) >= 2", []),
     ("Top three plans", "... ORDER BY n DESC LIMIT 3", []),
+    # The same length in another unit
+    ("Classes in the last two weeks", "... INTERVAL 14 DAY", []),
+    ("Classes longer than an hour", "... WHERE DurationMinutes > 60", []),
+    ("Payments in the past 3 weeks", "... INTERVAL 30 DAY", ["INTERVAL 30"]),
     # No choice was made
     ("Most expensive plan", "... ORDER BY Price DESC LIMIT 1", []),
     ("Payments last month", "... >= DATE_SUB('2024-05-01', INTERVAL 1 MONTH)", []),
