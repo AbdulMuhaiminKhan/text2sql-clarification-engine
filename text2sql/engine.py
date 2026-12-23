@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from typing import Optional
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event
 
 from . import config, llm
 from .models import Analysis, SQLFix
@@ -31,8 +31,25 @@ Always return status="ready" with a single SELECT query. Never ask for clarifica
 make your best guess."""
 
 FIX_SYSTEM = """Fix the failing {dialect} query. Return JSON {{"sql": "..."}} only.
+Keep the meaning the user asked for, including their clarifications.
 
-{schema}"""
+{schema}
+
+Reference date (treat as "today"): {today}"""
+
+
+def _question_text(question: str, answers=None) -> str:
+    user = f"Question: {question}"
+    if answers:
+        user += "\n\nUser clarifications:\n" + "\n".join(f"- {q} -> {a}" for q, a in answers)
+    return user
+
+
+def _limit_session(dbapi_conn, _record):
+    """Second line of defense behind the SQL guard: MySQL itself refuses writes and slow queries."""
+    with dbapi_conn.cursor() as cur:
+        cur.execute("SET SESSION TRANSACTION READ ONLY")
+        cur.execute(f"SET SESSION max_execution_time = {config.QUERY_TIMEOUT_MS}")
 
 
 @dataclass
@@ -50,6 +67,8 @@ class Text2SQL:
     def __init__(self, database_url: str = config.DATABASE_URL):
         self.db = create_engine(database_url)
         self.dialect = self.db.dialect.name
+        if self.dialect == "mysql":
+            event.listen(self.db, "connect", _limit_session)
         self.schema = get_schema_text(self.db)
 
     def _ctx(self, tmpl: str) -> str:
@@ -57,16 +76,14 @@ class Text2SQL:
                            notes=DOMAIN_NOTES, today=config.reference_date())
 
     def analyze(self, question: str, answers=None, clarify: bool = True) -> Analysis:
-        user = f"Question: {question}"
-        if answers:
-            user += "\n\nUser clarifications:\n" + "\n".join(f"- {q} -> {a}" for q, a in answers)
         system = self._ctx(SYSTEM if clarify else BASELINE_SYSTEM)
-        return llm.structured(system, user, Analysis)
+        return llm.structured(system, _question_text(question, answers), Analysis)
 
     def execute(self, sql: str):
         safe = check_read_only(sql)
         with self.db.connect() as conn:
-            res = conn.execute(text(safe))
+            # no_parameters: the query is literal text, so ':x' and '%' are not placeholders
+            res = conn.exec_driver_sql(safe, execution_options={"no_parameters": True})
             rows = [list(r) for r in res.fetchmany(config.MAX_ROWS)]
             return list(res.keys()), rows
 
@@ -74,9 +91,9 @@ class Text2SQL:
         a = self.analyze(question, answers, clarify)
         if a.status == "clarification_needed":
             return Result("clarification_needed", clarifications=a.clarifications)
-        return self.execute_with_repair(question, a.sql)
+        return self.execute_with_repair(question, a.sql, answers)
 
-    def execute_with_repair(self, question: str, sql: str) -> Result:
+    def execute_with_repair(self, question: str, sql: str, answers=None) -> Result:
         repairs = 0
         while True:
             try:
@@ -90,5 +107,5 @@ class Text2SQL:
                 repairs += 1
                 fix = llm.structured(
                     self._ctx(FIX_SYSTEM),
-                    f"Question: {question}\nFailing SQL:\n{sql}\nError: {e}", SQLFix)
+                    f"{_question_text(question, answers)}\n\nFailing SQL:\n{sql}\nError: {e}", SQLFix)
                 sql = fix.sql
