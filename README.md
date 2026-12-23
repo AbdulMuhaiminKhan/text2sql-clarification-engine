@@ -16,6 +16,8 @@ questions correctly, compared with 20–50% for an LLM that always guesses, and 
 
 - **Clarification engine**: the LLM decides whether a question is `ready` or `clarification_needed`,
   and if needed asks at most 2 questions with 2–4 concrete options each.
+- **Made-up cutoff check**: if the SQL contains a number the user never gave ("big payments" turned
+  into `>= 1000`), the engine asks instead of running it.
 - **Live schema injection**: tables, columns, primary/foreign keys and ENUM values are read from the
   database at startup, plus domain notes listing the ambiguities in this schema.
 - **Validated LLM output**: every LLM reply is parsed into a Pydantic model; invalid JSON is sent back
@@ -73,6 +75,7 @@ text2sql-clarification-engine/
 │   ├── llm.py              # LLM client + JSON output validated with Pydantic
 │   ├── models.py           # Pydantic contracts for LLM output
 │   ├── schema.py           # Live schema reader + domain notes
+│   ├── cutoffs.py          # Finds cutoffs the model made up
 │   ├── safety.py           # Read-only SQL guard
 │   ├── config.py           # Settings from environment variables
 │   └── list_models.py      # Prints the models your API key can use
@@ -82,7 +85,8 @@ text2sql-clarification-engine/
 │   ├── scoring.py          # Does a result match the gold result?
 │   ├── variant_db.py       # Generates the second, larger test database
 │   ├── smoke.py            # Quick end-to-end check with the real LLM
-│   └── results.json        # Original 20 questions, Groq gpt-oss-120b (re-graded)
+│   ├── results.json        # Original 20 questions, Groq gpt-oss-120b (re-graded)
+│   └── results_local.json  # Dev and test questions, local qwen2.5-coder:7b
 ├── sql/
 │   ├── gym.sql             # MySQL schema + sample data (10 tables, view, trigger)
 │   └── readonly_user.sql   # Database user the app connects as
@@ -268,6 +272,26 @@ gave the class name without its ID).
 Across four earlier runs, graded with the first version of the rules, the baseline scored 20–50% on ambiguous questions, depending on which guesses happened to
 match. The engine scored 90% in both runs that had no API errors. Its one miss (revenue) added a
 `PaymentStatus='Paid'` filter the user had not asked for.
+
+### Local model on new questions
+
+Same benchmark with `qwen2.5-coder:7b` through Ollama, which is free and runs offline (details in
+[`eval/results_local.json`](eval/results_local.json)):
+
+| Split | Setup | Clear | Ambiguous | Asked on ambiguous | Asked on clear |
+|---|---|---|---|---|---|
+| dev | Baseline (always guess) | 8/8 | 3/8 | 1/8 | 0/8 |
+| dev | Engine, without the cutoff check | 8/8 | 5/8 | 4/8 | 0/8 |
+| dev | Engine | 8/8 | 7/8 | 7/8 | 0/8 |
+| test | Baseline (always guess) | 14/16 | 6/16 | 1/16 | 0/16 |
+| test | Engine | 13/16 | 11/16 | 15/16 | 0/16 |
+
+- `dev` was used to build the cutoff check, so its gain there is expected. **On the held-back `test`
+  questions the check never fired and changed nothing**: the model already asked about 15 of 16.
+- In the `dev` engine row, only the three questions where the check fires were run again.
+- With 16 questions per group, the 95% interval for 11 out of 16 is 44–86%.
+- The remaining misses are mostly SQL mistakes after a good question, such as an extra
+  `Status = 'Active'` filter that nobody asked for.
 
 ## Testing
 
