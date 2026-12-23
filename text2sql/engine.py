@@ -3,7 +3,8 @@ from typing import Optional
 from sqlalchemy import create_engine, event
 
 from . import config, llm
-from .models import Analysis, SQLFix
+from .cutoffs import invented_cutoffs
+from .models import Analysis, CutoffQuestion, SQLFix
 from .safety import check_read_only, UnsafeSQL
 from .schema import get_schema_text, DOMAIN_NOTES
 
@@ -38,6 +39,15 @@ Keep the meaning the user asked for, including their clarifications.
 Reference date (treat as "today"): {today}"""
 
 
+CUTOFF_SYSTEM = """A Text-to-SQL draft for a gym database uses a cutoff the user never gave.
+Write one short question that asks what the user means by the vague word in their question,
+with 2-4 concrete options. Do not write SQL.
+
+{schema}
+
+Reference date (treat as "today"): {today}"""
+
+
 def _question_text(question: str, answers=None) -> str:
     user = f"Question: {question}"
     if answers:
@@ -61,10 +71,12 @@ class Result:
     clarifications: list = field(default_factory=list)
     repairs: int = 0
     error: Optional[str] = None
+    invented: list = field(default_factory=list)  # cutoffs that made the engine ask
 
 
 class Text2SQL:
-    def __init__(self, database_url: str = config.DATABASE_URL):
+    def __init__(self, database_url: str = config.DATABASE_URL, check_cutoffs: bool = True):
+        self.check_cutoffs = check_cutoffs
         self.db = create_engine(database_url)
         self.dialect = self.db.dialect.name
         if self.dialect == "mysql":
@@ -91,6 +103,13 @@ class Text2SQL:
         a = self.analyze(question, answers, clarify)
         if a.status == "clarification_needed":
             return Result("clarification_needed", clarifications=a.clarifications)
+        if clarify and self.check_cutoffs and not answers:
+            if invented := invented_cutoffs(a.sql, question, config.reference_date()):
+                ask = llm.structured(
+                    self._ctx(CUTOFF_SYSTEM),
+                    f"Question: {question}\nDraft SQL:\n{a.sql}\nMade-up cutoff: {', '.join(invented)}",
+                    CutoffQuestion)
+                return Result("clarification_needed", clarifications=ask.clarifications, invented=invented)
         return self.execute_with_repair(question, a.sql, answers)
 
     def execute_with_repair(self, question: str, sql: str, answers=None) -> Result:
