@@ -16,15 +16,22 @@ and says relative dates are not ambiguous. Limit: 2 questions, 2-4 options each,
 **Schema read live, with ENUM values.** Column values like `'No-Show'` and `'Credit Card'` are
 in the prompt, which avoids the most common wrong-filter errors. Audit table and view are hidden.
 
-**Read-only guard before execution.** The LLM output is untrusted: single `SELECT`/`WITH`
-statement only, forbidden keywords blocked (string literals ignored). A read-only DB user is
-still the right production setup; this is defense in depth.
+**Read-only in three layers.** The LLM output is untrusted. The first guard checked a cleaned copy of
+the query but ran the original, so comments and quotes could hide code from it: on MySQL 8 a query
+with `/*! INTO OUTFILE ... */` wrote a file. The guard now tokenizes the query and runs exactly the
+text it checked. Because a keyword list can still miss something, the session is also read-only with
+a time limit, and the app's database user only has `SELECT` on the gym database.
 
 **Bounded self-repair.** A failing query is sent back with the DB error, max 2 attempts, so a
-bad query cannot loop. Unsafe SQL is never repaired, only rejected.
+bad query cannot loop. The user's clarification answers go along, so a fix cannot undo them. Unsafe
+SQL is never repaired, only rejected.
 
 **Evaluation counts over-asking as a failure.** Otherwise the engine could "win" by asking about
 everything. Results are compared by information content, not exact SQL, since many queries are correct.
 
-**Known limits.** Small data set (ties and tiny counts can hide errors); scripted clarification
+**Every query is graded on two databases.** The sample data is so small that wrong queries can match by
+luck. A seeded generator builds a second, larger database with the same schema, and a query must match
+the gold result on both.
+
+**Known limits.** One schema and a small question set; scripted clarification
 answers are one of several valid readings; no conversation memory across questions.

@@ -20,7 +20,7 @@ if PROVIDER == "ollama":
 BASE_URL, _default_model = PROVIDERS[PROVIDER]
 MODEL = os.getenv("LLM_MODEL") or _default_model
 DATABASE_URL = os.getenv(
-    "DATABASE_URL", "mysql+pymysql://root:change-me@127.0.0.1:3307/GymManagementDB"
+    "DATABASE_URL", "mysql+pymysql://gym_reader:gym_reader@127.0.0.1:3307/GymManagementDB"
 )
 MAX_REPAIR_ATTEMPTS = 2
 MAX_ROWS = 200

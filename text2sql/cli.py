@@ -1,4 +1,5 @@
 """Interactive command line: python -m text2sql.cli"""
+from . import config
 from .engine import Text2SQL
 
 MAX_CLARIFICATION_ROUNDS = 2
@@ -17,7 +18,8 @@ def show(res):
     print(" | ".join(res.columns))
     for r in res.rows:
         print(" | ".join(str(x) for x in r))
-    print(f"({len(res.rows)} rows)")
+    capped = " shown, there may be more" if len(res.rows) == config.MAX_ROWS else ""
+    print(f"({len(res.rows)} rows{capped})")
 
 
 def ask_clarifications(clars):
@@ -27,7 +29,9 @@ def ask_clarifications(clars):
         print(f"\n? {c.question}")
         for i, o in enumerate(c.options, 1):
             print(f"  {i}. {o}")
-        raw = input("> ").strip()
+        raw = ""
+        while not raw:
+            raw = input("> ").strip()
         ok = raw.isdigit() and 1 <= int(raw) <= len(c.options)
         answers.append((c.question, c.options[int(raw) - 1] if ok else raw))
     return answers

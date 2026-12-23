@@ -7,8 +7,8 @@
 Ask questions about a gym database in plain English. When a question is ambiguous
 ("Who is our best member?"), the system **asks what you mean before writing SQL** instead of guessing.
 
-On a 20-question benchmark, the clarification engine answered **90%** of ambiguous questions correctly,
-compared with 20–50% for an LLM that always guesses, and it never asked a question when none was needed.
+On the original 20-question benchmark, the clarification engine answered **90%** (9 of 10) of ambiguous
+questions correctly, compared with 20–50% for an LLM that always guesses, and it never asked a question when none was needed.
 
 ---
 
@@ -20,19 +20,21 @@ compared with 20–50% for an LLM that always guesses, and it never asked a ques
   database at startup, plus domain notes listing the ambiguities in this schema.
 - **Validated LLM output**: every LLM reply is parsed into a Pydantic model; invalid JSON is sent back
   to the model with the validation error (up to 2 retries).
-- **Read-only SQL guard**: only a single `SELECT`/`WITH` statement runs. Writes, DDL, stacked
-  statements, `SLEEP`, `BENCHMARK` and file access are rejected.
+- **Read-only in three layers**: a tokenizing SQL guard allows a single `SELECT`/`WITH` statement and
+  rejects writes, stacked statements, file access, `SLEEP`-style functions and system schemas; the
+  session is read-only with a 10-second limit; and Docker connects as a user that only has `SELECT`.
 - **Bounded self-repair**: if MySQL rejects a query, the error is sent back to the LLM for a fix
-  (max 2 attempts).
-- **Swappable LLM provider**: Groq, Gemini or OpenAI through one OpenAI-compatible client.
-- **Evaluation harness**: baseline vs. clarification engine on 20 questions with verified gold queries.
+  (max 2 attempts), together with the user's clarification answers.
+- **Swappable LLM provider**: Groq, Gemini, OpenAI or a local Ollama model through one
+  OpenAI-compatible client. Ollama needs no API key and costs nothing.
+- **Evaluation harness**: baseline vs. clarification engine on 68 questions, graded on two databases.
 
 ## Technologies
 
 | Area | Tools |
 |---|---|
 | Language | Python 3.11 |
-| LLM | Groq (`openai/gpt-oss-120b` by default), Gemini, or OpenAI via the `openai` SDK |
+| LLM | Groq (`openai/gpt-oss-120b` by default), Gemini, OpenAI or Ollama via the `openai` SDK |
 | Validation | Pydantic v2 |
 | Database | MySQL 8, SQLAlchemy 2, PyMySQL |
 | Tooling | Docker, Docker Compose, pytest, GitHub Actions |
@@ -75,12 +77,16 @@ text2sql-clarification-engine/
 │   ├── config.py           # Settings from environment variables
 │   └── list_models.py      # Prints the models your API key can use
 ├── eval/
-│   ├── questions.json      # 20 benchmark questions with gold SQL
+│   ├── questions.json      # 68 benchmark questions with gold SQL, in three splits
 │   ├── run_eval.py         # Baseline vs. clarification engine
+│   ├── scoring.py          # Does a result match the gold result?
+│   ├── variant_db.py       # Generates the second, larger test database
 │   ├── smoke.py            # Quick end-to-end check with the real LLM
-│   └── results.json        # Per-question results of the latest run
-├── sql/gym.sql             # MySQL schema + sample data (10 tables, view, trigger)
-├── tests/test_offline.py   # Offline tests (no API key or database needed)
+│   └── results.json        # Original 20 questions, Groq gpt-oss-120b (re-graded)
+├── sql/
+│   ├── gym.sql             # MySQL schema + sample data (10 tables, view, trigger)
+│   └── readonly_user.sql   # Database user the app connects as
+├── tests/                  # Offline tests (no API key or MySQL needed)
 ├── .vscode/tasks.json      # One-click VS Code tasks for every step below
 ├── Dockerfile
 ├── docker-compose.yml      # MySQL + app containers
@@ -93,7 +99,8 @@ text2sql-clarification-engine/
 ## Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (recommended), **or** Python 3.11+ and MySQL 8
-- An API key from [Groq](https://console.groq.com/keys) (free tier works), Gemini or OpenAI
+- An API key from [Groq](https://console.groq.com/keys) (free tier works), Gemini or OpenAI,
+  **or** [Ollama](https://ollama.com) to run a model locally for free
 
 ## Installation
 
@@ -109,11 +116,13 @@ Then edit `.env` (see below).
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `LLM_PROVIDER` | no | `groq` | `groq`, `gemini` or `openai` |
-| `LLM_API_KEY` | **yes** | – | API key for the chosen provider |
+| `LLM_PROVIDER` | no | `groq` | `groq`, `gemini`, `openai` or `ollama` |
+| `LLM_API_KEY` | **yes**, except Ollama | – | API key for the chosen provider |
 | `LLM_MODEL` | no | per provider | e.g. `openai/gpt-oss-120b` on Groq |
+| `OLLAMA_BASE_URL` | no | `http://localhost:11434/v1` (host machine in Docker) | Where Ollama runs |
 | `MYSQL_ROOT_PASSWORD` | yes (Docker) | `change-me` | Root password for the MySQL container |
-| `DATABASE_URL` | local runs only | `mysql+pymysql://root:change-me@127.0.0.1:3307/GymManagementDB` | SQLAlchemy URL. Docker Compose sets this for you. |
+| `DATABASE_URL` | local runs only | `mysql+pymysql://gym_reader:gym_reader@127.0.0.1:3307/GymManagementDB` | SQLAlchemy URL. Docker Compose sets this for you. |
+| `EVAL_DATABASE_URL` | local evaluation only | same as `DATABASE_URL` | Must be able to create a database, so use root |
 | `REFERENCE_DATE` | no | `2024-05-15` in Docker, today otherwise | What "today" means for "last month" etc. The sample data is from 2024. |
 | `EVAL_DELAY` | no | `4` | Seconds between evaluation questions (free-tier rate limits) |
 
@@ -131,11 +140,26 @@ docker exec -it gym_app python -m text2sql.cli      # interactive session
 The first start takes a minute while MySQL loads the sample data. `docker compose down` stops everything;
 add `-v` to also delete the database volume.
 
+**Upgrading from an earlier version:** the app now connects as the read-only user `gym_reader`, which
+MySQL only creates when the volume is new. Run `docker compose down -v` once, then start again. This
+deletes the database volume and reloads the sample data.
+
+### Free, without an API key
+
+```bash
+ollama pull qwen2.5-coder:7b      # 4.7 GB
+# in .env: LLM_PROVIDER=ollama and LLM_MODEL=qwen2.5-coder:7b
+```
+
+Ollama's default context can be shorter than the prompt needs. If answers ignore the schema, start it
+with `OLLAMA_CONTEXT_LENGTH=6144`.
+
 ### Without Docker
 
 ```bash
 pip install -r requirements.txt
 mysql -u root -p < sql/gym.sql            # creates GymManagementDB
+mysql -u root -p < sql/readonly_user.sql  # creates the read-only user
 # set DATABASE_URL in .env to point at your MySQL server
 python -m text2sql.cli
 ```
@@ -210,31 +234,44 @@ print(res.status, res.sql, res.columns, res.rows, res.error)
 
 ## Evaluation
 
-`eval/questions.json` holds 20 questions: 10 clear and 10 ambiguous, each with a hand-verified gold query.
-Ambiguous questions have a scripted answer that is given when the engine asks.
+`eval/questions.json` holds 68 questions, half clear and half ambiguous, each with a gold query.
+Ambiguous questions have a scripted answer that is given when the engine asks. There are three splits:
+
+- `original` (20): several of these ambiguities are also named in the prompt's domain notes, so this
+  split flatters the engine.
+- `dev` (16): for trying out prompt changes.
+- `test` (32): held back, to be run only on a finished prompt.
 
 ```bash
-docker exec gym_app python -m eval.run_eval
+docker exec gym_app python -m eval.run_eval                      # all splits
+docker exec gym_app python -m eval.run_eval --split test   # writes eval/results_latest.json
 ```
 
 A result counts as correct when its rows carry the same information as the gold query's rows (same row
-count; extra columns and column names are ignored). **Asking on a clear question counts as a miss**, so
+count; extra columns are ignored; a member or class may be identified by ID or by name). It has to match
+on the sample data **and** on a larger database generated from a fixed seed, because on ten rows a wrong
+query can return the right number by luck. **Asking on a clear question counts as a miss**, so
 the engine cannot score well by asking about everything.
 
-Latest run (Groq `openai/gpt-oss-120b`, temperature 0; details in [`eval/results.json`](eval/results.json)):
+Result on the `original` split (Groq `openai/gpt-oss-120b`, temperature 0; details in [`eval/results.json`](eval/results.json)):
 
 | Setup | Overall | Clear | Ambiguous | Asked on ambiguous | Asked on clear |
 |---|---|---|---|---|---|
 | Baseline (always guess) | 60% | 100% | 20% | 0/10 | 0/10 |
 | With clarification engine | **95%** | 100% | **90%** | 10/10 | 0/10 |
 
-Across four runs the baseline scored 20–50% on ambiguous questions, depending on which guesses happened to
+With 10 questions per group these numbers are rough: the 95% interval for 9 out of 10 is 60–98%.
+The SQL from this run was re-graded with the stricter two-database rules and both totals stayed the same.
+One baseline answer lost its point (it had matched by luck) and another gained one (it was right, but
+gave the class name without its ID).
+
+Across four earlier runs, graded with the first version of the rules, the baseline scored 20–50% on ambiguous questions, depending on which guesses happened to
 match. The engine scored 90% in both runs that had no API errors. Its one miss (revenue) added a
 `PaymentStatus='Paid'` filter the user had not asked for.
 
 ## Testing
 
-Offline tests need no API key and no database (SQL guard, Pydantic contracts, benchmark sanity checks):
+Offline tests need no API key and no MySQL (SQL guard, repair step, grading rules, Pydantic contracts):
 
 ```bash
 python -m pytest tests -q                          # local
@@ -250,16 +287,16 @@ docker exec gym_app python -m eval.smoke
 ## Deployment
 
 This is a command-line tool and research prototype; there is no hosted deployment. Docker Compose is the
-supported way to run it. For production use, connect with a read-only database user (the SQL guard is
-defense in depth, not a replacement for database permissions).
+supported way to run it. The sample passwords in this repository are for local use only.
 
 ## Limitations and future improvements
 
-- Small sample data set; ties or tiny counts can hide wrong queries.
+- Small benchmark: with 16 questions per group, one question moves a score by 6 points.
+- One schema only. The domain notes in `schema.py` are written by hand for this gym database.
 - Scripted clarification answers are one of several valid readings.
 - No conversation memory across questions.
-- Possible next steps: a web UI or HTTP API, a read-only DB user in `docker-compose.yml`, a larger
-  benchmark, and a PostgreSQL port of `sql/gym.sql`.
+- Possible next steps: a web UI or HTTP API, more benchmark questions on a
+  second schema, and a PostgreSQL port of `sql/gym.sql`.
 
 ## License
 

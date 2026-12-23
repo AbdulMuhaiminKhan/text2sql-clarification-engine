@@ -106,7 +106,7 @@ def main():
     ap.add_argument("--split", choices=["original", "dev", "test"])
     ap.add_argument("--setup", choices=["baseline", "engine"])
     ap.add_argument("--rescore", type=Path, help="re-grade the SQL saved in this results file")
-    ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results.json"))
+    ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results_latest.json"))
     args = ap.parse_args()
 
     questions = [q for q in json.loads(QUESTIONS.read_text()) if args.split in (None, q["split"])]
