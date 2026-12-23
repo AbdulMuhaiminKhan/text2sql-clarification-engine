@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text-to-SQL that asks first</title>
+<meta name="description" content="Ask a gym database a vague question. Guessing gives you one answer. Asking first gives you the right one.">
+<meta property="og:title" content="Text-to-SQL that asks first">
+<meta property="og:description" content="“Best member” has three different answers. See why a database assistant should ask.">
+<meta property="og:image" content="https://abdulmuhaiminkhan.github.io/text2sql-clarification-engine/preview.png">
+<meta name="theme-color" content="#1b3fd1">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="intro">
+      <h1>“Who is our best member?”</h1>
+      <p>It depends what you mean by best. Load a meaning and the gym’s database answers.</p>
+    </div>
+    <div class="rack" role="group" aria-label="What does best mean?">
+      <button class="plate p25" data-meaning="paid" aria-pressed="false"><span>Paid most</span></button>
+      <button class="plate p15" data-meaning="came" aria-pressed="false"><span>Came most</span></button>
+      <button class="plate p10" data-meaning="stayed" aria-pressed="false"><span>Joined first</span></button>
+    </div>
+    <div class="answer" id="answer" aria-live="polite">
+      <p class="name" id="name">?</p>
+      <p class="why" id="why">Three meanings, three different people.</p>
+    </div>
+    <pre class="sql" id="hero-sql" tabindex="0" aria-label="The query"></pre>
+  </div>
+</header>
+
+<main>
+  <section class="wrap how">
+    <h2>A model that guesses picks one of those for you, and doesn’t say so</h2>
+    <p>This engine reads the question against the live schema first. If more than one reading would change the result, it asks at most two short questions, each with a few options. Then it writes one query, checks that it can only read, and runs it.</p>
+  </section>
+
+  <section class="wrap" id="test">
+    <div class="sectionhead">
+      <h2>Guessing against asking, on 16 vague questions</h2>
+      <p>Same free local model both times, qwen2.5-coder 7B. Pick a question to run both queries it wrote.</p>
+    </div>
+    <div class="score">
+      <p><b id="score-guess"></b> right when it guessed</p>
+      <p><b id="score-engine"></b> right when it could ask</p>
+    </div>
+    <div class="bench">
+      <div class="list" id="list" role="group" aria-label="Questions"><p class="key"><span>Question</span><span>Guess</span><span>Ask</span></p></div>
+      <div class="detail" id="detail" aria-live="polite"></div>
+    </div>
+    <p class="note">Those are 16 questions, so the gap could be smaller or larger than it looks. On 16 clear questions asking first got <span id="clear-engine"></span> and guessing got <span id="clear-guess"></span>, and the engine never asked when it didn’t need to.</p>
+  </section>
+
+  <section class="guard">
+    <div class="wrap">
+      <div class="sectionhead">
+        <h2>Try to break in</h2>
+        <p>Whatever a model writes has to pass this guard. Only a single read gets through.</p>
+      </div>
+      <div class="tries" id="tries" role="group" aria-label="Example queries"></div>
+      <label for="query">Your query</label>
+      <textarea id="query" rows="4" spellcheck="false" autocapitalize="off"></textarea>
+      <div class="act"><button class="run" id="run">Run query</button><p class="verdict" id="verdict" role="status"></p></div>
+      <div id="output"></div>
+      <p class="note">The guard here is a JavaScript port of the Python one, and both give the same verdict on every query in its tests. The real app adds a database user that can only read, and a ten-second limit.</p>
+    </div>
+  </section>
+
+  <section class="wrap end">
+    <h2>What’s real on this page</h2>
+    <p>The database is the project’s sample gym, running in your browser as SQLite. No model runs here: the test queries are the ones it wrote during the recorded run, and the three meanings at the top are queries I wrote to show the problem. To ask your own questions, run the project with Ollama. It’s free and needs no API key.</p>
+    <p class="links"><a class="run" href="https://github.com/AbdulMuhaiminKhan/text2sql-clarification-engine">Get the code</a> <a href="https://github.com/AbdulMuhaiminKhan/text2sql-clarification-engine#evaluation">How it was tested</a></p>
+  </section>
+</main>
+<footer class="wrap"><p>Made by <a href="https://abdulmuhaiminkhan.github.io/portfolio/">Abdul Muhaimin Khan</a> in Berlin</p></footer>
+<noscript><p class="wrap">This page runs a database in your browser, so it needs JavaScript. The code and results are on GitHub.</p></noscript>
+<script src="vendor/sql-wasm-browser.js"></script>
+<script src="data.js"></script>
+<script src="engine.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
